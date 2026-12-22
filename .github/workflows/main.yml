@@ -1,17 +1,51 @@
-name: RampartYard
-targets:
-  RampartYard:
-    type: application
-    platform: iOS
-    deploymentTarget: "15.0"
-    sources: [Sources]
-    settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.example.rampartyard
-    info:
-      path: Info.plist
-      properties:
-        CFBundleDisplayName: Rampart Yard
-        UILaunchScreen: {}
-        UIRequiresFullScreen: true
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check game files
+        run: |
+          mkdir -p Sources
+          # Also accept the files if they were uploaded to the top level
+          for f in App.swift index.html; do
+            if [ -f "$f" ]; then mv -f "$f" Sources/; fi
+          done
+          for f in project.yml Sources/App.swift Sources/index.html; do
+            [ -f "$f" ] || { echo "::error::Missing $f"; exit 1; }
+          done
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build app (unsigned)
+        run: >
+          xcodebuild -project RampartYard.xcodeproj -target RampartYard
+          -sdk iphoneos -configuration Release
+          CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build
+
+      - name: Package IPA
+        run: |
+          APP=build/Release-iphoneos/RampartYard.app
+          [ -f "$APP/index.html" ] || { echo "::error::index.html is not inside the app"; exit 1; }
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry RampartYard.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: RampartYard.ipa
+          archive: false
+          if-no-files-found: error
